@@ -1,0 +1,280 @@
+!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Solar System Design</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #000;
+        }
+        canvas {
+            display: block;
+        }
+        .info-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            color: #fff;
+            padding: 15px 20px;
+            border-radius: 12px;
+            max-width: 300px;
+            font-size: 14px;
+            line-height: 1.5;
+            pointer-events: none;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(4px);
+        }
+        #loading-screen {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 100;
+            transition: opacity 0.5s ease;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading-screen">
+        <div class="text-xl font-light tracking-widest animate-pulse">LOADING SYSTEM...</div>
+    </div>
+
+    <div class="info-panel">
+        <h1 class="text-lg font-bold mb-2">Solar System Explorer</h1>
+        <p>Explore the cosmos. Drag to rotate the view. Use touch or mouse to navigate the planetary orbits.</p>
+    </div>
+
+    <!-- Load Three.js first -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <script>
+        // Use a flag to ensure THREE is available
+        const startApp = () => {
+            if (typeof THREE === 'undefined') {
+                console.error('Three.js failed to load. Retrying...');
+                setTimeout(startApp, 100);
+                return;
+            }
+
+            const loadingScreen = document.getElementById('loading-screen');
+            if (loadingScreen) {
+                loadingScreen.style.opacity = '0';
+                setTimeout(() => loadingScreen.remove(), 500);
+            }
+
+            init();
+            animate();
+        };
+
+        let scene, camera, renderer, sun, isDragging = false;
+        let mouseX = 0, mouseY = 0;
+        let orbitingBodies = [];
+        let windowHalfX = window.innerWidth / 2;
+        let windowHalfY = window.innerHeight / 2;
+        let targetRotationX = 0;
+        let targetRotationY = 0;
+        const ROTATION_SPEED = 0.005;
+
+        function init() {
+            // Create the scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x020205);
+
+            // Add starfield
+            const starGeometry = new THREE.BufferGeometry();
+            const starMaterial = new THREE.PointsMaterial({ color: 0xffffff, size: 0.7 });
+            const starVertices = [];
+            for (let i = 0; i < 10000; i++) {
+                const x = (Math.random() - 0.5) * 2000;
+                const y = (Math.random() - 0.5) * 2000;
+                const z = (Math.random() - 0.5) * 2000;
+                starVertices.push(x, y, z);
+            }
+            starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3));
+            const stars = new THREE.Points(starGeometry, starMaterial);
+            scene.add(stars);
+
+            // Create the camera
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000);
+            camera.position.z = 400;
+            camera.position.y = 100;
+
+            // Create the renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            // Create the Sun
+            const sunGeometry = new THREE.SphereGeometry(35, 64, 64);
+            const sunMaterial = new THREE.MeshBasicMaterial({ color: 0xffcc33 });
+            sun = new THREE.Mesh(sunGeometry, sunMaterial);
+            scene.add(sun);
+
+            // Sun Glow (Atmosphere)
+            const glowGeo = new THREE.SphereGeometry(40, 64, 64);
+            const glowMat = new THREE.MeshBasicMaterial({ color: 0xffaa00, transparent: true, opacity: 0.3 });
+            const sunGlow = new THREE.Mesh(glowGeo, glowMat);
+            scene.add(sunGlow);
+
+            // Add point light for the sun
+            const pointLight = new THREE.PointLight(0xffffff, 2, 1000);
+            scene.add(pointLight);
+            
+            // Ambient light for dark sides
+            const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
+            scene.add(ambientLight);
+
+            // Define planets
+            const planets = [
+                { name: 'Mercury', size: 2.5, color: 0x8c8c8c, distance: 60, speed: 0.015 },
+                { name: 'Venus', size: 4.5, color: 0xe3bb76, distance: 85, speed: 0.011 },
+                { name: 'Earth', size: 5, color: 0x2233ff, distance: 115, speed: 0.008 },
+                { name: 'Mars', size: 3.5, color: 0xff4422, distance: 145, speed: 0.006 },
+                { name: 'Jupiter', size: 18, color: 0xd39c7e, distance: 200, speed: 0.003 },
+                { name: 'Saturn', size: 15, color: 0xc5ab6e, distance: 260, speed: 0.002, rings: true },
+                { name: 'Uranus', size: 9, color: 0xbbe1e4, distance: 320, speed: 0.0015 },
+                { name: 'Neptune', size: 8.5, color: 0x6081ff, distance: 370, speed: 0.001 }
+            ];
+
+            planets.forEach(data => createPlanet(data));
+            
+            // Interaction events
+            document.addEventListener('mousedown', onDocumentMouseDown, false);
+            document.addEventListener('touchstart', onDocumentTouchStart, { passive: false });
+            document.addEventListener('touchmove', onDocumentTouchMove, { passive: false });
+            window.addEventListener('resize', onWindowResize, false);
+        }
+
+        function createPlanet({ size, color, distance, speed, rings }) {
+            const planetGroup = new THREE.Group();
+            
+            // Create orbit path
+            const orbitCurve = new THREE.EllipseCurve(0, 0, distance, distance);
+            const points = orbitCurve.getPoints(128);
+            const orbitGeometry = new THREE.BufferGeometry().setFromPoints(points);
+            const orbitMaterial = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.1 });
+            const orbitLine = new THREE.Line(orbitGeometry, orbitMaterial);
+            orbitLine.rotation.x = Math.PI / 2;
+            scene.add(orbitLine);
+
+            // Create planet
+            const geometry = new THREE.SphereGeometry(size, 32, 32);
+            const material = new THREE.MeshStandardMaterial({ 
+                color: color,
+                roughness: 0.7,
+                metalness: 0.2
+            });
+            const planetMesh = new THREE.Mesh(geometry, material);
+            
+            // Saturn Rings
+            if (rings) {
+                const ringGeo = new THREE.RingGeometry(size * 1.4, size * 2.2, 64);
+                const ringMat = new THREE.MeshBasicMaterial({ 
+                    color: 0x888877, 
+                    side: THREE.DoubleSide, 
+                    transparent: true, 
+                    opacity: 0.5 
+                });
+                const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+                ringMesh.rotation.x = Math.PI / 2.5;
+                planetMesh.add(ringMesh);
+            }
+
+            planetGroup.add(planetMesh);
+            planetMesh.position.set(distance, 0, 0);
+
+            orbitingBodies.push({
+                group: planetGroup,
+                mesh: planetMesh,
+                speed: speed,
+                angle: Math.random() * Math.PI * 2,
+            });
+            scene.add(planetGroup);
+        }
+
+        function onWindowResize() {
+            windowHalfX = window.innerWidth / 2;
+            windowHalfY = window.innerHeight / 2;
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function onDocumentMouseDown(event) {
+            isDragging = true;
+            mouseX = event.clientX - windowHalfX;
+            mouseY = event.clientY - windowHalfY;
+            document.addEventListener('mousemove', onDocumentMouseMove, false);
+            document.addEventListener('mouseup', onDocumentMouseUp, false);
+        }
+
+        function onDocumentMouseMove(event) {
+            if (isDragging) {
+                targetRotationX = (event.clientX - windowHalfX - mouseX) * ROTATION_SPEED;
+                targetRotationY = (event.clientY - windowHalfY - mouseY) * ROTATION_SPEED;
+            }
+        }
+
+        function onDocumentMouseUp() {
+            isDragging = false;
+            document.removeEventListener('mousemove', onDocumentMouseMove, false);
+            document.removeEventListener('mouseup', onDocumentMouseUp, false);
+        }
+        
+        function onDocumentTouchStart(event) {
+            if (event.touches.length === 1) {
+                isDragging = true;
+                mouseX = event.touches[0].clientX - windowHalfX;
+                mouseY = event.touches[0].clientY - windowHalfY;
+            }
+        }
+        
+        function onDocumentTouchMove(event) {
+            if (event.touches.length === 1 && isDragging) {
+                targetRotationX = (event.touches[0].clientX - windowHalfX - mouseX) * ROTATION_SPEED;
+                targetRotationY = (event.touches[0].clientY - windowHalfY - mouseY) * ROTATION_SPEED;
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Smooth rotation with dampening
+            const rotationGroup = new THREE.Group(); // Internal logic dummy
+            camera.rotation.y += targetRotationX;
+            camera.rotation.x += targetRotationY;
+            
+            targetRotationX *= 0.95;
+            targetRotationY *= 0.95;
+
+            // Rotate planets and sun
+            sun.rotation.y += 0.005;
+            
+            orbitingBodies.forEach(body => {
+                body.angle += body.speed;
+                body.group.rotation.y = body.angle;
+                body.mesh.rotation.y += 0.02; // Self rotation
+            });
+
+            renderer.render(scene, camera);
+        }
+        
+        // Final guard for window load
+        window.addEventListener('load', startApp);
+
+    </script>
+</body>
+</html>
